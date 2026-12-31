@@ -2,7 +2,7 @@
 
 Clean your photo library by swiping: right to keep, left to toss. Hebrew and English.
 
-### [Download Tossy for Android](https://github.com/yaad6658-wq/yaads-gallery-cleaning-project-/releases/latest/download/Tossy.apk)
+### [Download Tossy for Android](https://github.com/yaad6658-wq/yaads-gallery-cleaning-project-/raw/download/Tossy.apk)
 
 1. Open the link on your Android phone (Android 11 or newer) and download the file.
 2. Open the file. If Android asks, allow installing from this app. It may warn about an unknown developer, because Tossy isn't in the Play Store.
@@ -13,7 +13,7 @@ The app has no internet permission, so your photos can't leave your phone.
 
 <div dir="rtl">
 
-### [להורדת Tossy לאנדרואיד](https://github.com/yaad6658-wq/yaads-gallery-cleaning-project-/releases/latest/download/Tossy.apk)
+### [להורדת Tossy לאנדרואיד](https://github.com/yaad6658-wq/yaads-gallery-cleaning-project-/raw/download/Tossy.apk)
 
 1. פותחים את הקישור בטלפון אנדרואיד (גרסה 11 ומעלה) ומורידים את הקובץ.
 2. פותחים את הקובץ. אם אנדרואיד מבקש, מאשרים התקנה מהאפליקציה הזו. ייתכן שתופיע אזהרה על מפתח לא מוכר, כי Tossy לא נמצאת בחנות Play.
