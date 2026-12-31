@@ -1,5 +1,5 @@
 // Fake library so the whole interface can be exercised in a browser. Never bundled into the phone app.
-import type { Access, Asset } from './types';
+import type { Access, Asset, Scan } from './types';
 
 const q = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
 const count = Number(q.get('n') ?? 140);
@@ -29,7 +29,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const checkAccess = async () => access;
 export const requestAccess = async () => (access = next);
-export const scan = async () => { await wait(150); return [...library]; };
+export const scan = async (): Promise<Scan> => { await wait(150); return { live: [...library], trashed: [...bin.values()] }; };
 export async function trash(uris: string[]) {
   await wait(150);
   if (!answer()) return false;

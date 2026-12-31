@@ -1,4 +1,4 @@
-import type { Asset, BinItem, Dir, Pile, PileKind, Saved } from './types.ts';
+import type { Asset, BinItem, Dir, Pile, PileKind, Saved, Scan } from './types.ts';
 
 export const ROUND = 25;
 export const BIN_DAYS = 30;
@@ -8,14 +8,17 @@ export const emptySave = (): Saved => ({
   kept: [], pending: [], bin: [], reviewed: 0, tossed: 0, bytes: 0, streak: 0, lastDay: '',
 });
 
-/** Turns the native rows into assets and skips anything malformed. */
-export function parseScan(json: string): Asset[] {
-  return (JSON.parse(json) as [number, number, string, number, number, number, number, number, string][])
+type Row = [number, number, string, number, number, number, number, number, string];
+export function parseScan(json: string): Scan {
+  const { live, trashed } = JSON.parse(json) as { live: Row[]; trashed: Row[] };
+  return { live: toAssets(live), trashed: toAssets(trashed) };
+}
+const toAssets = (rows: Row[]): Asset[] =>
+  rows
     .map(([v, id, uri, width, height, bytes, date, duration, path]) => ({
       id: (v ? 'v' : 'i') + id, uri, video: !!v, width, height, bytes, date, duration, path,
     }))
     .sort((a, b) => b.date - a.date);
-}
 
 export const monthKey = (ms: number) => {
   const d = new Date(ms);
@@ -126,13 +129,27 @@ export function leaveBin(s: Saved, items: BinItem[], restored: boolean): Saved {
 }
 
 /** Drops things that no longer exist, so counts never point at missing photos. */
-export function reconcile(s: Saved, assets: Asset[], fullAccess: boolean, now: number): Saved {
-  const live = new Set(assets.map((a) => a.id));
+export function reconcile(before: Saved, scan: Scan, fullAccess: boolean, now: number): Saved {
+  const live = new Set(scan.live.map((a) => a.id));
+  // If the app was killed while Android's dialog was open, the photos were trashed but never recorded.
+  const waiting = new Set(before.pending);
+  const missed = scan.trashed.filter((a) => waiting.has(a.id));
+  const s = missed.length ? moveToBin(before, missed, now) : before;
   // Something visible in the library again was restored from another app.
   const bin = s.bin.filter((b) => !live.has(b.id) && daysLeft(b, now) > 0);
   // With partial access a missing photo may just be hidden from us, so keep its decision.
   if (!fullAccess) return { ...s, bin };
   return { ...s, bin, kept: s.kept.filter((x) => live.has(x)), pending: s.pending.filter((x) => live.has(x)) };
+}
+
+/**
+ * Only items known not to be in the library may be deleted for good. With full access that means "not visible in it".
+ * With partial access a restored photo can be invisible to us, so it must be seen in Android's trash.
+ */
+export function deletable(items: BinItem[], scan: Scan, fullAccess: boolean): BinItem[] {
+  const live = new Set(scan.live.map((a) => a.id));
+  const trashed = new Set(scan.trashed.map((a) => a.id));
+  return items.filter((b) => !live.has(b.id) && (fullAccess || trashed.has(b.id)));
 }
 
 export const daysLeft = (b: BinItem, now: number) => Math.max(0, Math.ceil((b.tossedAt + BIN_DAYS * DAY - now) / DAY));

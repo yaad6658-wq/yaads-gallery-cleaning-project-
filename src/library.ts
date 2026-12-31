@@ -1,7 +1,7 @@
 import { requireNativeModule } from 'expo';
 import { PermissionsAndroid, Platform } from 'react-native';
 import { parseScan } from './logic';
-import type { Access, Asset } from './types';
+import type { Access, Scan } from './types';
 
 type Native = {
   scan(): Promise<string>;
@@ -32,7 +32,7 @@ export async function requestAccess(): Promise<Access> {
   return access;
 }
 
-export const scan = async (): Promise<Asset[]> => parseScan(await PhotoBox.scan());
+export const scan = async (): Promise<Scan> => parseScan(await PhotoBox.scan());
 
 // Each call resolves false when the person declines Android's own dialog.
 export const trash = (uris: string[]) => PhotoBox.trash(uris);

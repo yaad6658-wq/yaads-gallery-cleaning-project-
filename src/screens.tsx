@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ActivityIndicator, FlatList, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, FlatList, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming, ZoomIn } from 'react-native-reanimated';
 import { Confetti } from './Confetti';
 import { Deck } from './Deck';
@@ -14,6 +14,7 @@ const num = (n: number) => n.toLocaleString(locale);
 
 export function Welcome({ access, onAllow }: { access: Access; onAllow: () => void }) {
   return (
+    <View style={{ flex: 1 }}>
     <ScrollView contentContainerStyle={s.welcome}>
       <Txt bold size={52} center accessibilityRole="header" style={{ letterSpacing: -1 }}>Tossy</Txt>
       <Txt size={20} center color={c.soft}>{t.tagline}</Txt>
@@ -24,6 +25,8 @@ export function Welcome({ access, onAllow }: { access: Access; onAllow: () => vo
         <Icon name="shield-lock" size={22} />
         <Txt size={15} style={{ flexShrink: 1 }}>{t.privacy}</Txt>
       </View>
+    </ScrollView>
+    <View style={s.welcomeFooter}>
       {access === 'blocked' ? (
         <>
           <Txt center>{t.blocked}</Txt>
@@ -32,7 +35,8 @@ export function Welcome({ access, onAllow }: { access: Access; onAllow: () => vo
       ) : (
         <Button title={t.allow} onPress={onAllow} style={s.wide} />
       )}
-    </ScrollView>
+    </View>
+    </View>
   );
 }
 
@@ -79,8 +83,8 @@ const look: Record<string, { icon: IconName; color: string }> = {
 };
 export const pileName = (p: Pile) => (p.kind === 'month' ? monthName(p.date!) : t[p.kind]);
 
-export function Home({ saved, piles, access, now, onPile, onReview, onBin, onAllowAll }: {
-  saved: Saved; piles: { special: Pile[]; months: Pile[] }; access: Access; now: number;
+export function Home({ saved, waiting, piles, access, now, onPile, onReview, onBin, onAllowAll }: {
+  saved: Saved; waiting: number; piles: { special: Pile[]; months: Pile[] }; access: Access; now: number;
   onPile: (p: Pile) => void; onReview: () => void; onBin: () => void; onAllowAll: () => void;
 }) {
   const quick = piles.special.find((p) => p.kind === 'quick');
@@ -111,10 +115,10 @@ export function Home({ saved, piles, access, now, onPile, onReview, onBin, onAll
         </View>
       )}
 
-      {saved.pending.length > 0 && (
-        <Chunky color={c.coral} onPress={onReview} label={`${t.pendingTitle(saved.pending.length)}. ${t.review}`} face={s.row}>
+      {waiting > 0 && (
+        <Chunky color={c.coral} onPress={onReview} label={`${t.pendingTitle(waiting)}. ${t.review}`} face={s.row}>
           <Icon name="delete-clock" size={28} />
-          <Txt bold style={{ flex: 1 }}>{t.pendingTitle(saved.pending.length)}</Txt>
+          <Txt bold style={{ flex: 1 }}>{t.pendingTitle(waiting)}</Txt>
           <Txt bold>{t.review}</Txt>
         </Chunky>
       )}
@@ -216,6 +220,10 @@ export function Swipe({ round, onDecide, onUndo, onClose, onFinish }: {
     onUndo(id);
   };
   const current = round[index];
+  // Focus stays on the Keep and Toss buttons, so TalkBack has to be told the photo changed.
+  useEffect(() => {
+    if (current) AccessibilityInfo.announceForAccessibility(`${describe(current)}, ${t.progress(index + 1, round.length)}`);
+  }, [current, index, round.length]);
   const tossed = round.filter((a) => decisions[a.id] === 'toss');
 
   return (
@@ -281,6 +289,7 @@ export function Review({ items, busy, message, onRescue, onToss, onClose }: {
       />
       <View style={s.footer}>
         {message && <Txt center accessibilityLiveRegion="polite">{message}</Txt>}
+        {!message && <Txt center color={c.soft}>{t.systemAsks}</Txt>}
         <Button title={busy ? t.tossing : t.tossN(items.length, size(sumBytes(items)))} icon="delete" color={c.coral} disabled={busy} onPress={onToss} />
         <Pressable accessibilityRole="button" onPress={onClose} disabled={busy} style={s.link}><Txt bold center>{t.notNow}</Txt></Pressable>
       </View>
@@ -386,6 +395,7 @@ export function Ask({ open, title, body, yes, color = c.yellow, onYes, onNo }: {
 const s = StyleSheet.create({
   welcome: { flexGrow: 1, justifyContent: 'center', padding: 24, gap: 16, alignItems: 'center' },
   wide: { width: '100%', maxWidth: 360 },
+  welcomeFooter: { padding: 24, paddingTop: 8, gap: 12, alignItems: 'center' },
   privacy: { flexDirection: 'row', gap: 10, alignItems: 'center', backgroundColor: '#DDF7E8', borderRadius: 16, paddingHorizontal: 16, paddingVertical: 12 },
   demo: { direction: 'ltr', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 18, height: 220, width: '100%' },
   demoCard: { width: 136, height: 184, borderRadius: 24, borderWidth: 3, borderBottomWidth: 8, borderColor: c.ink, backgroundColor: c.sky, overflow: 'hidden', zIndex: 2 },

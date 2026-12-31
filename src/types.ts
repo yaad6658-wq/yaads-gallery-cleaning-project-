@@ -10,6 +10,8 @@ export type Asset = {
   path: string;
 };
 
+export type Scan = { live: Asset[]; trashed: Asset[] };
+
 export type Access = 'full' | 'partial' | 'none' | 'blocked';
 export type Dir = 'keep' | 'toss';
 

@@ -37,6 +37,7 @@ function Card({ asset, offset, decision, onDecide }: {
   const target = decision === 'keep' ? out : decision === 'toss' ? -out : 0;
   const x = useSharedValue(target);
   const y = useSharedValue(0);
+  const goal = useSharedValue(target); // Read on the UI thread, so a stale gesture can't pull a decided card back.
   const depth = useSharedValue(Math.max(0, offset));
   const armed = useSharedValue(false);
   const top = offset === 0;
@@ -45,13 +46,14 @@ function Card({ asset, offset, decision, onDecide }: {
 
   // Buttons, swipes and undo all go through `decision`, so the card always ends up where the state says.
   useEffect(() => {
+    goal.value = target;
     if (target === 0) {
       x.value = reduced ? withTiming(0, { duration: 120 }) : withSpring(0, SPRING);
       y.value = reduced ? withTiming(0, { duration: 120 }) : withSpring(0, SPRING);
     } else {
       x.value = withTiming(target, { duration: reduced ? 0 : 260, easing: Easing.out(Easing.quad) });
     }
-  }, [target, reduced, x, y]);
+  }, [target, reduced, x, y, goal]);
   useEffect(() => {
     depth.value = reduced ? withTiming(Math.max(0, offset), { duration: 0 }) : withSpring(Math.max(0, offset), SPRING);
     if (offset !== 0) setPlaying(false);
@@ -69,7 +71,8 @@ function Card({ asset, offset, decision, onDecide }: {
         if (over) scheduleOnRN(buzz, 'tick');
       }
     })
-    .onEnd((e) => {
+    .onEnd((e, ok) => {
+      if (!ok) return; // The system interrupted the drag. That is not a decision.
       const flick = Math.abs(e.velocityX) > 700 && Math.abs(e.translationX) > 30 && Math.sign(e.velocityX) === Math.sign(e.translationX);
       if (Math.abs(e.translationX) > threshold || flick) scheduleOnRN(onDecide, asset.id, e.translationX > 0 ? 'keep' : 'toss');
       else {
@@ -80,7 +83,7 @@ function Card({ asset, offset, decision, onDecide }: {
     .onFinalize((_e, ok) => {
       armed.value = false;
       if (!ok) {
-        x.value = withSpring(target, SPRING);
+        x.value = withSpring(goal.value, SPRING);
         y.value = withSpring(0, SPRING);
       }
     });

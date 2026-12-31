@@ -7,9 +7,10 @@ const now = new Date(2026, 5, 15, 10).getTime();
 const mk = (n: number, o: Partial<Asset> = {}): Asset => ({
   id: 'i' + n, uri: 'content://i/' + n, video: false, width: 1, height: 1, bytes: 1e6, date: now - n * 86400000, duration: 0, path: 'DCIM/', ...o,
 });
+const live = (...a: Asset[]) => ({ live: a, trashed: [] });
 
 test('parseScan keeps photo and video ids apart and sorts newest first', () => {
-  const a = L.parseScan(JSON.stringify([[0, 5, 'a', 1, 1, 9, 100, 0, 'x'], [1, 5, 'b', 1, 1, 9, 200, 3, 'y']]));
+  const a = L.parseScan(JSON.stringify({ live: [[0, 5, 'a', 1, 1, 9, 100, 0, 'x'], [1, 5, 'b', 1, 1, 9, 200, 3, 'y']], trashed: [] })).live;
   assert.deepEqual(a.map((x) => x.id), ['v5', 'i5']);
 });
 test('piles: groups, order, and what is left', () => {
@@ -59,17 +60,29 @@ test('bin totals go up on toss, back on restore, and stay on permanent delete', 
 });
 test('reconcile drops missing items only when all photos are visible', () => {
   const s = { ...L.emptySave(), kept: ['i1', 'i9'], pending: ['i2', 'i8'] };
-  assert.deepEqual(L.reconcile(s, [mk(1), mk(2)], true, now).pending, ['i2']);
-  assert.deepEqual(L.reconcile(s, [mk(1), mk(2)], false, now).pending, ['i2', 'i8']);
+  assert.deepEqual(L.reconcile(s, live(mk(1), mk(2)), true, now).pending, ['i2']);
+  assert.deepEqual(L.reconcile(s, live(mk(1), mk(2)), false, now).pending, ['i2', 'i8']);
 });
 test('bin expires after 30 days and drops items restored elsewhere', () => {
   const s = L.moveToBin(L.emptySave(), [mk(1), mk(2)], now);
   assert.equal(L.daysLeft(s.bin[0], now), 30);
-  assert.equal(L.reconcile(s, [mk(1)], true, now).bin.length, 1);
-  assert.equal(L.reconcile(s, [], true, now + 31 * 86400000).bin.length, 0);
+  assert.equal(L.reconcile(s, live(mk(1)), true, now).bin.length, 1);
+  assert.equal(L.reconcile(s, live(), true, now + 31 * 86400000).bin.length, 0);
 });
 test('formatting', () => {
   assert.deepEqual([0, 500, 2.5e6, 48e6, 3.21e9].map(L.formatBytes), ['0 KB', '1 KB', '2.5 MB', '48 MB', '3.2 GB']);
   assert.deepEqual([5000, 65000, 3661000].map(L.formatDuration), ['0:05', '1:05', '1:01:01']);
   assert.deepEqual(L.chunk([1, 2, 3], 2), [[1, 2], [3]]);
+});
+
+test('photos trashed while the app was killed are recovered into the bin', () => {
+  const s = { ...L.emptySave(), pending: ['i1', 'i2'] };
+  const r = L.reconcile(s, { live: [mk(2)], trashed: [mk(1), mk(7)] }, true, now);
+  assert.deepEqual([r.pending, r.bin.map((b) => b.id)], [['i2'], ['i1']]);
+});
+test('permanent delete never includes a photo that is, or might be, back in the library', () => {
+  const bin = L.moveToBin(L.emptySave(), [mk(1), mk(2), mk(3)], now).bin;
+  const scan = { live: [mk(1)], trashed: [mk(2)] };
+  assert.deepEqual(L.deletable(bin, scan, true).map((b) => b.id), ['i2', 'i3']);
+  assert.deepEqual(L.deletable(bin, scan, false).map((b) => b.id), ['i2']);
 });

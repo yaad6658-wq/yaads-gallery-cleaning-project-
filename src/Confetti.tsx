@@ -13,7 +13,7 @@ export function Confetti() {
     time: 1700 + Math.random() * 1300, spin: 360 + Math.random() * 720, color: colors[i % colors.length], size: 9 + Math.random() * 9,
   })), [width]);
   if (reduced) return null;
-  return <View style={StyleSheet.absoluteFill} pointerEvents="none">{bits.map((b, i) => <Bit key={i} {...b} height={height} />)}</View>;
+  return <View style={[StyleSheet.absoluteFill, { direction: 'ltr' }]} pointerEvents="none">{bits.map((b, i) => <Bit key={i} {...b} height={height} />)}</View>;
 }
 
 function Bit({ x, drift, delay, time, spin, color, size, height }: {

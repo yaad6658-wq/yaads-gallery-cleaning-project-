@@ -4,15 +4,15 @@ import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, BackHandler, Platform, View } from 'react-native';
+import { AppState, BackHandler, Linking, Platform, ToastAndroid, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { hebrew, t } from './src/i18n';
 import * as library from './src/library';
-import { buildPiles, chunk, decide, leaveBin, moveToBin, nextRound, reconcile, rescue, undecide } from './src/logic';
+import { buildPiles, chunk, decide, deletable, leaveBin, moveToBin, nextRound, reconcile, rescue, undecide } from './src/logic';
 import { Ask, Bin, Done, Home, Notice, pileName, Review, Swipe, Welcome } from './src/screens';
 import { useSaved } from './src/store';
-import type { Access, Asset, BinItem, Pile } from './src/types';
+import type { Access, Asset, BinItem, Pile, Saved, Scan } from './src/types';
 import { Button, c } from './src/ui';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -29,7 +29,7 @@ type Screen =
 
 export default function App() {
   const [fonts, fontError] = useFonts({ Fredoka_400Regular, Fredoka_600SemiBold });
-  const [saved, update] = useSaved();
+  const [saved, update, storeFailed, reload] = useSaved();
   const [access, setAccess] = useState<Access | null>(null);
   const [assets, setAssets] = useState<Asset[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -38,17 +38,16 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string>();
   const busyRef = useRef(false);
+  const lastBack = useRef(0);
 
   const refresh = useCallback(async (level: Access) => {
     try {
-      const list = await library.scan();
-      setAssets(list);
+      const scan = await library.scan();
+      setAssets(scan.live);
       setFailed(false);
-      update((s) => reconcile(s, list, level === 'full', Date.now()));
-      return list;
+      update((s) => reconcile(s, scan, level === 'full', Date.now()));
     } catch {
       setFailed(true);
-      return null;
     }
   }, [update]);
 
@@ -69,7 +68,7 @@ export default function App() {
     return () => sub.remove();
   }, [loaded, sync]);
 
-  const ready = (fonts || !!fontError) && loaded && access !== null;
+  const ready = (fonts || !!fontError) && (storeFailed || (loaded && access !== null));
   useEffect(() => {
     if (ready) SplashScreen.hideAsync().catch(() => {});
   }, [ready]);
@@ -82,6 +81,12 @@ export default function App() {
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (screen.name === 'home') return false;
+      // A swipe that starts at the screen edge also triggers Back, so a round needs it twice.
+      if (screen.name === 'swipe' && Date.now() - lastBack.current > 2000) {
+        lastBack.current = Date.now();
+        ToastAndroid.show(t.backAgain, ToastAndroid.SHORT);
+        return true;
+      }
       if (!busyRef.current) go({ name: 'home' });
       return true;
     });
@@ -89,6 +94,7 @@ export default function App() {
   }, [screen.name, go]);
 
   const decided = useMemo(() => new Set([...(saved?.kept ?? []), ...(saved?.pending ?? [])]), [saved?.kept, saved?.pending]);
+  const liveIds = useMemo(() => new Set(assets?.map((a) => a.id)), [assets]);
   const onHome = screen.name === 'home';
   const piles = useMemo(() => (onHome && assets ? buildPiles(assets, decided) : null), [onHome, assets, decided]);
   const pending = useMemo(() => {
@@ -96,11 +102,10 @@ export default function App() {
     return (assets ?? []).filter((a) => ids.has(a.id));
   }, [assets, saved?.pending]);
 
-  if (!ready || !saved) return null;
+  if (!ready || (!saved && !storeFailed)) return null;
 
   const start = (pile: Pile, seen = decided) => {
-    const present = new Set(assets?.map((a) => a.id));
-    const round = nextRound({ ...pile, assets: pile.assets.filter((a) => present.has(a.id)) }, seen);
+    const round = nextRound({ ...pile, assets: pile.assets.filter((a) => liveIds.has(a.id)) }, seen);
     if (round.length) go({ name: 'swipe', round, pile });
     else if (pile.assets.length) setAgain(pile);
     else go({ name: 'home' });
@@ -122,23 +127,24 @@ export default function App() {
     } catch {
       error = true;
     }
-    let list: Asset[] | null = null;
+    let scan: Scan | null = null;
     try {
-      list = await library.scan();
+      scan = await library.scan();
+      setAssets(scan.live);
     } catch {
       // Fall back to trusting the dialog result.
     }
     busyRef.current = false;
     setBusy(false);
-    return { accepted, error, list, live: list && new Set(list.map((a) => a.id)) };
+    const live = scan && new Set(scan.live.map((a) => a.id));
+    return { accepted, error, isLive: (a: Asset) => live?.has(a.id) };
   };
 
   const tossAll = async (pile?: Pile) => {
     const r = await act(pending, library.trash);
     if (!r) return;
-    const gone = r.live ? pending.filter((a) => !r.live!.has(a.id)) : r.accepted;
+    const gone = r.accepted.filter((a) => !r.isLive(a));
     if (gone.length) update((s) => moveToBin(s, gone, Date.now()));
-    if (r.list) setAssets(r.list);
     if (!gone.length) return setMessage(r.error || r.accepted.length ? t.failed : t.declined);
     const left = pending.length - gone.length;
     go({ name: 'done', count: gone.length, bytes: gone.reduce((n, a) => n + a.bytes, 0), pile, message: left ? t.partlyTossed(left) : undefined });
@@ -147,27 +153,38 @@ export default function App() {
   const restore = async (items: BinItem[]) => {
     const r = await act(items, library.restore);
     if (!r) return;
-    const back = r.live ? items.filter((a) => r.live!.has(a.id)) : r.accepted;
+    const back = r.accepted.filter((a) => r.isLive(a) !== false);
     if (back.length) update((s) => leaveBin(s, back, true));
-    if (r.list) setAssets(r.list);
-    setMessage(back.length ? t.restored : r.error || r.accepted.length ? t.failed : undefined);
+    setMessage(back.length < r.accepted.length || r.error ? t.notBack : back.length ? t.restored : undefined);
   };
 
   const deleteForever = async (items: BinItem[]) => {
-    const r = await act(items, library.deleteForever);
+    if (busyRef.current) return;
+    // Look first: something restored from another app is a live photo again and must not be touched.
+    let safe: BinItem[];
+    try {
+      const scan = await library.scan();
+      safe = deletable(items, scan, access === 'full');
+      update((s) => reconcile(s, scan, access === 'full', Date.now()));
+    } catch {
+      return setMessage(t.failed);
+    }
+    if (!safe.length) return setMessage(access === 'full' ? undefined : t.cantDelete);
+    const r = await act(safe, library.deleteForever);
     if (!r) return;
     if (r.accepted.length) update((s) => leaveBin(s, r.accepted, false));
     setMessage(r.accepted.length ? t.gone : r.error ? t.failed : undefined);
   };
 
-  const allow = async () => {
+  const allow = async (more = false) => {
     const level = await library.requestAccess();
     setAccess(level);
     if (level === 'full' || level === 'partial') await refresh(level);
+    if (more && level === 'partial') Linking.openSettings();
   };
 
-  const body = () => {
-    if (access === 'none' || access === 'blocked') return <Welcome access={access} onAllow={allow} />;
+  const body = (saved: Saved) => {
+    if (access === 'none' || access === 'blocked') return <Welcome access={access} onAllow={() => allow()} />;
     if (failed && !assets) return <Notice icon="alert-circle-outline" title={t.scanError}><Button title={t.retry} onPress={sync} /></Notice>;
     if (!assets) return <Notice title={t.loading} />;
     switch (screen.name) {
@@ -185,19 +202,20 @@ export default function App() {
             onRescue={(a) => {
               update((s) => rescue(s, a.id));
               if (pending.length === 1) go({ name: 'done', count: 0, bytes: 0, pile: screen.pile });
+              else setMessage(t.saved);
             }} />
         );
       case 'done': {
         const pile = screen.pile;
-        const more = !!pile && pile.assets.some((a) => !decided.has(a.id) && assets.some((b) => b.id === a.id));
+        const more = !!pile && pile.assets.some((a) => !decided.has(a.id) && liveIds.has(a.id));
         return <Done count={screen.count} bytes={screen.bytes} message={screen.message} canContinue={more}
           onNext={() => pile && start(pile)} onHome={() => go({ name: 'home' })} onBin={() => go({ name: 'bin' })} />;
       }
       case 'bin':
         return <Bin items={saved.bin} busy={busy} message={message} now={Date.now()} onRestore={restore} onDelete={deleteForever} onClose={() => go({ name: 'home' })} />;
       default:
-        return piles && <Home saved={saved} piles={piles} access={access!} now={Date.now()} onPile={(p) => start(p)}
-          onReview={() => go({ name: 'review' })} onBin={() => go({ name: 'bin' })} onAllowAll={allow} />;
+        return piles && <Home saved={saved} waiting={pending.length} piles={piles} access={access!} now={Date.now()} onPile={(p) => start(p)}
+          onReview={() => go({ name: 'review' })} onBin={() => go({ name: 'bin' })} onAllowAll={() => allow(true)} />;
     }
   };
 
@@ -207,14 +225,14 @@ export default function App() {
         <StatusBar style="dark" />
         <SafeAreaView style={{ flex: 1, alignItems: 'center' }}>
           <View style={{ flex: 1, width: '100%', maxWidth: 560, direction: hebrew ? 'rtl' : 'ltr' }} {...(Platform.OS === 'web' ? { dir: hebrew ? 'rtl' : 'ltr' } : null)}>
-            {body()}
+            {saved ? body(saved) : <Notice icon="alert-circle-outline" title={t.storeError}><Button title={t.retry} onPress={reload} /></Notice>}
             <Ask open={!!again} title={again ? t.again(pileName(again)) : ''} yes={t.againYes} onNo={() => setAgain(null)}
               onYes={() => {
                 const pile = again!;
                 setAgain(null);
                 // Going again forgets "keep" for this pile only. Items already marked for tossing stay marked.
                 const ids = new Set(pile.assets.map((a) => a.id));
-                const waiting = new Set(saved.pending);
+                const waiting = new Set(saved?.pending);
                 if (pile.assets.every((a) => waiting.has(a.id))) return go({ name: 'review' });
                 update((s) => ({ ...s, kept: s.kept.filter((x) => !ids.has(x)) }));
                 start(pile, new Set([...decided].filter((x) => !ids.has(x) || waiting.has(x))));

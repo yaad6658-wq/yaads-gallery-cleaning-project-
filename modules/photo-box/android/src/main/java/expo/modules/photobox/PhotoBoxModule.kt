@@ -3,6 +3,7 @@ package expo.modules.photobox
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.net.Uri
+import android.os.Bundle
 import android.provider.MediaStore
 import expo.modules.kotlin.activityresult.AppContextActivityResultLauncher
 import expo.modules.kotlin.exception.Exceptions
@@ -10,6 +11,7 @@ import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import org.json.JSONArray
+import org.json.JSONObject
 
 class PhotoBoxModule : Module() {
   private val resolver: ContentResolver
@@ -22,10 +24,10 @@ class PhotoBoxModule : Module() {
 
     // One JSON string instead of thousands of bridged objects keeps big libraries fast.
     AsyncFunction("scan") {
-      val out = JSONArray()
-      scanInto(out, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false)
-      scanInto(out, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
-      out.toString()
+      JSONObject()
+        .put("live", scanAll(trashed = false))
+        .put("trashed", scanAll(trashed = true))
+        .toString()
     }
 
     AsyncFunction("trash") Coroutine { uris: List<String> -> launch(uris, MediaAction.TRASH) }
@@ -42,8 +44,13 @@ class PhotoBoxModule : Module() {
     return launcher.launch(MediaRequest(ArrayList(uris), action))
   }
 
-  /** Row: [isVideo, id, uri, width, height, bytes, dateMs, durationMs, path]. Trashed items are excluded by default. */
-  private fun scanInto(out: JSONArray, collection: Uri, video: Boolean) {
+  private fun scanAll(trashed: Boolean) = JSONArray().also {
+    scanInto(it, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false, trashed)
+    scanInto(it, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, trashed)
+  }
+
+  /** Row: [isVideo, id, uri, width, height, bytes, dateMs, durationMs, path]. */
+  private fun scanInto(out: JSONArray, collection: Uri, video: Boolean, trashed: Boolean) {
     val columns = mutableListOf(
       MediaStore.MediaColumns._ID,
       MediaStore.MediaColumns.WIDTH,
@@ -55,7 +62,13 @@ class PhotoBoxModule : Module() {
     )
     if (video) columns.add(MediaStore.MediaColumns.DURATION)
 
-    resolver.query(collection, columns.toTypedArray(), null, null, null)?.use { c ->
+    val args = Bundle().apply {
+      putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, if (trashed) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE)
+    }
+    // A null cursor means the query failed. Treating it as "no photos" would wipe the person's choices.
+    val cursor = resolver.query(collection, columns.toTypedArray(), args, null)
+      ?: throw IllegalStateException("The photo library did not answer")
+    cursor.use { c ->
       while (c.moveToNext()) {
         val id = c.getLong(0)
         val taken = c.getLong(4)
