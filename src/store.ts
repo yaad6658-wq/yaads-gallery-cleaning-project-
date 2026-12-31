@@ -4,25 +4,27 @@ import { emptySave } from './logic';
 import type { Saved } from './types';
 
 // Android can't read back a stored value over about 2 MB, so the save is split across several keys.
-const KEY = 'tossy.v1';
 const PART = 400_000;
-const partKey = (i: number) => (i ? `${KEY}.${i}` : KEY);
+const partKey = (key: string, i: number) => (i ? `${key}.${i}` : key);
 
-async function read(): Promise<Saved> {
-  const count = Number((await AsyncStorage.getItem(`${KEY}.count`)) ?? 0);
-  if (!count) return emptySave();
+export async function readJson<T>(key: string): Promise<T | null> {
+  const count = Number((await AsyncStorage.getItem(`${key}.count`)) ?? 0);
+  if (!count) return null;
   let raw = '';
-  for (let i = 0; i < count; i++) raw += (await AsyncStorage.getItem(partKey(i))) ?? '';
-  return { ...emptySave(), ...JSON.parse(raw) };
+  for (let i = 0; i < count; i++) raw += (await AsyncStorage.getItem(partKey(key, i))) ?? '';
+  return JSON.parse(raw) as T;
 }
 
 // multiSet is one transaction: either the whole save lands or none of it.
-function write(saved: Saved) {
-  const raw = JSON.stringify(saved);
+export function writeJson(key: string, value: unknown) {
+  const raw = JSON.stringify(value);
   const pairs: [string, string][] = [];
-  for (let i = 0; i * PART < raw.length; i++) pairs.push([partKey(i), raw.slice(i * PART, (i + 1) * PART)]);
-  return AsyncStorage.multiSet([...pairs, [`${KEY}.count`, String(pairs.length)]]);
+  for (let i = 0; i * PART < raw.length; i++) pairs.push([partKey(key, i), raw.slice(i * PART, (i + 1) * PART)]);
+  return AsyncStorage.multiSet([...pairs, [`${key}.count`, String(pairs.length)]]);
 }
+
+const KEY = 'tossy.v1';
+const read = async (): Promise<Saved> => ({ ...emptySave(), ...(await readJson<Saved>(KEY)) });
 
 export function useSaved() {
   const [saved, setSaved] = useState<Saved | null>(null);
@@ -40,7 +42,7 @@ export function useSaved() {
   useEffect(() => {
     if (!saved) return;
     const save = () => {
-      writing.current = writing.current.then(() => write(saved)).catch(() => {});
+      writing.current = writing.current.then(() => writeJson(KEY, saved)).catch(() => {});
     };
     // Bin changes are saved at once. Swipes wait a moment so fast swiping doesn't write on every card.
     if (lastBin.current !== saved.bin) {

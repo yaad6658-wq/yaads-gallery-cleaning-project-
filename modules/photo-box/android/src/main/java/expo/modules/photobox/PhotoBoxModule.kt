@@ -10,12 +10,16 @@ import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
 class PhotoBoxModule : Module() {
   private val resolver: ContentResolver
     get() = appContext.reactContext?.contentResolver ?: throw Exceptions.ReactContextLost()
+
+  private val analyzer = PhotoAnalyzer { resolver }
 
   private lateinit var launcher: AppContextActivityResultLauncher<MediaRequest, Boolean>
 
@@ -29,6 +33,9 @@ class PhotoBoxModule : Module() {
         .put("trashed", scanAll(trashed = true))
         .toString()
     }
+
+    AsyncFunction("fingerprints") Coroutine { uris: List<String> -> withContext(Dispatchers.IO) { analyzer.fingerprints(uris) } }
+    AsyncFunction("digests") Coroutine { uris: List<String> -> withContext(Dispatchers.IO) { analyzer.digests(uris) } }
 
     AsyncFunction("trash") Coroutine { uris: List<String> -> launch(uris, MediaAction.TRASH) }
     AsyncFunction("restore") Coroutine { uris: List<String> -> launch(uris, MediaAction.RESTORE) }
@@ -49,7 +56,7 @@ class PhotoBoxModule : Module() {
     scanInto(it, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, trashed)
   }
 
-  /** Row: [isVideo, id, uri, width, height, bytes, dateMs, durationMs, path]. */
+  /** Row: [isVideo, id, uri, width, height, bytes, dateMs, durationMs, path, isFavorite, modifiedSec]. */
   private fun scanInto(out: JSONArray, collection: Uri, video: Boolean, trashed: Boolean) {
     val columns = mutableListOf(
       MediaStore.MediaColumns._ID,
@@ -58,7 +65,8 @@ class PhotoBoxModule : Module() {
       MediaStore.MediaColumns.SIZE,
       MediaStore.MediaColumns.DATE_TAKEN,
       MediaStore.MediaColumns.DATE_MODIFIED,
-      MediaStore.MediaColumns.RELATIVE_PATH
+      MediaStore.MediaColumns.RELATIVE_PATH,
+      MediaStore.MediaColumns.IS_FAVORITE
     )
     if (video) columns.add(MediaStore.MediaColumns.DURATION)
 
@@ -81,8 +89,10 @@ class PhotoBoxModule : Module() {
             .put(c.getInt(2))
             .put(c.getLong(3))
             .put(if (taken > 0) taken else c.getLong(5) * 1000)
-            .put(if (video) c.getLong(7) else 0)
+            .put(if (video) c.getLong(8) else 0)
             .put(c.getString(6) ?: "")
+            .put(c.getInt(7))
+            .put(c.getLong(5))
         )
       }
     }

@@ -3,7 +3,7 @@ import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { c } from './ui';
 
-const colors = [c.yellow, c.coral, c.green, c.purple, c.sky];
+const colors = [c.orange, c.coral, c.pink, '#FFD9A8', '#FFFFFF'];
 
 export function Confetti() {
   const reduced = useReducedMotion();

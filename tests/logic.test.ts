@@ -5,12 +5,12 @@ import type { Asset } from '../src/types.ts';
 
 const now = new Date(2026, 5, 15, 10).getTime();
 const mk = (n: number, o: Partial<Asset> = {}): Asset => ({
-  id: 'i' + n, uri: 'content://i/' + n, video: false, width: 1, height: 1, bytes: 1e6, date: now - n * 86400000, duration: 0, path: 'DCIM/', ...o,
+  id: 'i' + n, uri: 'content://i/' + n, video: false, width: 1, height: 1, bytes: 1e6, date: now - n * 86400000, duration: 0, path: 'DCIM/', favorite: false, modified: 1, ...o,
 });
 const live = (...a: Asset[]) => ({ live: a, trashed: [] });
 
 test('parseScan keeps photo and video ids apart and sorts newest first', () => {
-  const a = L.parseScan(JSON.stringify({ live: [[0, 5, 'a', 1, 1, 9, 100, 0, 'x'], [1, 5, 'b', 1, 1, 9, 200, 3, 'y']], trashed: [] })).live;
+  const a = L.parseScan(JSON.stringify({ live: [[0, 5, 'a', 1, 1, 9, 100, 0, 'x', 0, 1], [1, 5, 'b', 1, 1, 9, 200, 3, 'y', 1, 1]], trashed: [] })).live;
   assert.deepEqual(a.map((x) => x.id), ['v5', 'i5']);
 });
 test('piles: groups, order, and what is left', () => {
@@ -85,4 +85,21 @@ test('permanent delete never includes a photo that is, or might be, back in the 
   const scan = { live: [mk(1)], trashed: [mk(2)] };
   assert.deepEqual(L.deletable(bin, scan, true).map((b) => b.id), ['i2', 'i3']);
   assert.deepEqual(L.deletable(bin, scan, false).map((b) => b.id), ['i2']);
+});
+
+test('quick round leaves favourites out; on this day skips this year and WhatsApp', () => {
+  const past = new Date(2023, 5, 15).getTime();
+  const list = [mk(0), mk(1, { favorite: true }), mk(2, { date: past }), mk(3, { date: past, path: 'Android/media/com.whatsapp/' })];
+  const { special } = L.buildPiles(list, new Set(), [], now);
+  assert.deepEqual(special.find((p) => p.kind === 'quick')!.assets.map((a) => a.id), ['i0', 'i2', 'i3']);
+  assert.deepEqual(special.find((p) => p.kind === 'today')!.assets.map((a) => a.id), ['i2']);
+});
+test('deciding many at once moves each item to exactly one list', () => {
+  const s = L.decideMany({ ...L.emptySave(), kept: ['a', 'b'], pending: ['c'] }, ['a', 'c'], ['b', 'd'], now);
+  assert.deepEqual([[...s.kept].sort(), [...s.pending].sort(), s.reviewed, s.streak], [['a', 'c'], ['b', 'd'], 4, 1]);
+});
+test('undoing a group choice restores exactly what was there', () => {
+  const before = { ...L.emptySave(), kept: ['a', 'z'], pending: ['y'], reviewed: 3 };
+  const after = L.undoMany(L.decideMany(before, ['a', 'b'], ['c'], now), ['a', 'b', 'c'], ['a']);
+  assert.deepEqual([[...after.kept].sort(), after.pending, after.reviewed], [['a', 'z'], ['y'], 3]);
 });

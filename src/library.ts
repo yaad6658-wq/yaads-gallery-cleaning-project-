@@ -5,6 +5,8 @@ import type { Access, Scan } from './types';
 
 type Native = {
   scan(): Promise<string>;
+  fingerprints(uris: string[]): Promise<string>;
+  digests(uris: string[]): Promise<string>;
   trash(uris: string[]): Promise<boolean>;
   restore(uris: string[]): Promise<boolean>;
   deleteForever(uris: string[]): Promise<boolean>;
@@ -33,6 +35,10 @@ export async function requestAccess(): Promise<Access> {
 }
 
 export const scan = async (): Promise<Scan> => parseScan(await PhotoBox.scan());
+
+export type PrintRow = [string, number, number, number, number, number];
+export const fingerprints = async (uris: string[]): Promise<(PrintRow | null)[]> => JSON.parse(await PhotoBox.fingerprints(uris));
+export const digests = async (uris: string[]): Promise<(string | null)[]> => JSON.parse(await PhotoBox.digests(uris));
 
 // Each call resolves false when the person declines Android's own dialog.
 export const trash = (uris: string[]) => PhotoBox.trash(uris);

@@ -7,10 +7,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, BackHandler, Linking, Platform, ToastAndroid, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { useAnalysis } from './src/analysis';
+import { Grid, Groups } from './src/clean';
 import { hebrew, t } from './src/i18n';
 import * as library from './src/library';
-import { buildPiles, chunk, decide, deletable, leaveBin, moveToBin, nextRound, reconcile, rescue, undecide } from './src/logic';
+import { buildPiles, chunk, decide, decideMany, deletable, leaveBin, moveToBin, nextRound, reconcile, rescue, undecide, undoMany } from './src/logic';
 import { Ask, Bin, Done, Home, Notice, pileName, Review, Swipe, Welcome } from './src/screens';
+import { openGroups } from './src/similar';
 import { useSaved } from './src/store';
 import type { Access, Asset, BinItem, Pile, Saved, Scan } from './src/types';
 import { Button, c } from './src/ui';
@@ -20,11 +23,16 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 // Android refuses requests with more than 2,000 items; smaller batches also keep its dialog quick.
 const BATCH = 500;
 
+/** Enough to put a choice in the groups screen back exactly as it was. */
+type Choice = { ids: string[]; wasKept: string[]; tossed: number };
+
 type Screen =
   | { name: 'home' }
   | { name: 'swipe'; round: Asset[]; pile: Pile }
   | { name: 'review'; pile?: Pile }
   | { name: 'done'; count: number; bytes: number; pile?: Pile; message?: string }
+  | { name: 'grid'; pile: Pile }
+  | { name: 'groups'; history: Choice[] }
   | { name: 'bin' };
 
 export default function App() {
@@ -96,7 +104,12 @@ export default function App() {
   const decided = useMemo(() => new Set([...(saved?.kept ?? []), ...(saved?.pending ?? [])]), [saved?.kept, saved?.pending]);
   const liveIds = useMemo(() => new Set(assets?.map((a) => a.id)), [assets]);
   const onHome = screen.name === 'home';
-  const piles = useMemo(() => (onHome && assets ? buildPiles(assets, decided) : null), [onHome, assets, decided]);
+  const findings = useAnalysis(assets, access === 'full', onHome);
+  // Worked out from the photos and decisions of this very moment, so an old result can't suggest the wrong thing.
+  const groups = useMemo(() => (onHome || screen.name === 'groups' ? openGroups(findings.groups, liveIds, new Set(saved?.pending), new Set(saved?.kept)) : []),
+    [onHome, screen.name, findings.groups, liveIds, saved?.pending, saved?.kept]);
+  const piles = useMemo(() => (onHome && assets ? buildPiles(assets, decided, findings.unclear) : null), [onHome, assets, decided, findings.unclear]);
+  const sorted = useMemo(() => (onHome && assets ? assets.filter((a) => decided.has(a.id)).length : 0), [onHome, assets, decided]);
   const pending = useMemo(() => {
     const ids = new Set(saved?.pending);
     return (assets ?? []).filter((a) => ids.has(a.id));
@@ -110,6 +123,10 @@ export default function App() {
     else if (pile.assets.length) setAgain(pile);
     else go({ name: 'home' });
   };
+
+  const more = (pile: Pile) => pile.assets.some((a) => !decided.has(a.id) && liveIds.has(a.id));
+
+  const open = (pile: Pile) => (pile.kind === 'blurry' && more(pile) ? go({ name: 'grid', pile }) : start(pile));
 
   /** Runs one of Android's confirmation dialogs and reports what truly happened by looking at the library again. */
   const act = async <T extends Asset>(items: T[], run: (uris: string[]) => Promise<boolean>) => {
@@ -194,11 +211,40 @@ export default function App() {
             onDecide={(id, dir) => update((s) => decide(s, id, dir, Date.now()))}
             onUndo={(id) => update((s) => undecide(s, id))}
             onClose={() => go({ name: 'home' })}
+            onGrid={screen.pile.kind === 'quick' ? undefined : () => go({ name: 'grid', pile: screen.pile })}
             onFinish={() => go(pending.length ? { name: 'review', pile: screen.pile } : { name: 'done', count: 0, bytes: 0, pile: screen.pile })} />
+        );
+      case 'grid': {
+        const items = screen.pile.assets.filter((a) => liveIds.has(a.id) && !decided.has(a.id));
+        return (
+          <Grid pile={screen.pile} items={items} onClose={() => go({ name: 'home' })} onSwipe={() => start(screen.pile)}
+            onDecide={(keep, toss) => {
+              update((s) => decideMany(s, keep.map((a) => a.id), toss.map((a) => a.id), Date.now()));
+              go(toss.length ? { name: 'review', pile: screen.pile } : { name: 'home' });
+            }} />
+        );
+      }
+      case 'groups':
+        return (
+          <Groups groups={groups} tossed={screen.history.reduce((n, h) => n + h.tossed, 0)} canUndo={screen.history.length > 0}
+            onDecide={(list) => {
+              const keep = list.flatMap((g) => g.keep.map((a) => a.id));
+              const toss = list.flatMap((g) => g.toss.map((a) => a.id));
+              const ids = [...keep, ...toss];
+              const kept = new Set(saved.kept);
+              update((s) => decideMany(s, keep, toss, Date.now()));
+              setScreen({ name: 'groups', history: [...screen.history, { ids, wasKept: ids.filter((id) => kept.has(id)), tossed: toss.length }] });
+            }}
+            onUndo={() => {
+              const last = screen.history[screen.history.length - 1];
+              update((s) => undoMany(s, last.ids, last.wasKept));
+              setScreen({ name: 'groups', history: screen.history.slice(0, -1) });
+            }}
+            onReview={() => go({ name: 'review' })} onClose={() => go({ name: 'home' })} />
         );
       case 'review':
         return (
-          <Review items={pending} busy={busy} message={message} onToss={() => tossAll(screen.pile)} onClose={() => go({ name: 'home' })}
+          <Review onLater={screen.pile && more(screen.pile) ? () => open(screen.pile!) : undefined} items={pending} busy={busy} message={message} onToss={() => tossAll(screen.pile)} onClose={() => go({ name: 'home' })}
             onRescue={(a) => {
               update((s) => rescue(s, a.id));
               if (pending.length === 1) go({ name: 'done', count: 0, bytes: 0, pile: screen.pile });
@@ -207,14 +253,14 @@ export default function App() {
         );
       case 'done': {
         const pile = screen.pile;
-        const more = !!pile && pile.assets.some((a) => !decided.has(a.id) && liveIds.has(a.id));
-        return <Done count={screen.count} bytes={screen.bytes} message={screen.message} canContinue={more}
-          onNext={() => pile && start(pile)} onHome={() => go({ name: 'home' })} onBin={() => go({ name: 'bin' })} />;
+        return <Done count={screen.count} bytes={screen.bytes} message={screen.message} canContinue={!!pile && more(pile)}
+          onNext={() => pile && open(pile)} onHome={() => go({ name: 'home' })} onBin={() => go({ name: 'bin' })} />;
       }
       case 'bin':
         return <Bin items={saved.bin} busy={busy} message={message} now={Date.now()} onRestore={restore} onDelete={deleteForever} onClose={() => go({ name: 'home' })} />;
       default:
-        return piles && <Home saved={saved} waiting={pending.length} piles={piles} access={access!} now={Date.now()} onPile={(p) => start(p)}
+        return piles && <Home saved={saved} waiting={pending.length} total={assets.length} sorted={sorted} findings={findings} groups={groups} onGroups={() => go({ name: 'groups', history: [] })}
+          piles={piles} access={access!} now={Date.now()} onPile={open}
           onReview={() => go({ name: 'review' })} onBin={() => go({ name: 'bin' })} onAllowAll={() => allow(true)} />;
     }
   };
@@ -222,7 +268,7 @@ export default function App() {
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: c.bg }}>
       <SafeAreaProvider>
-        <StatusBar style="dark" />
+        <StatusBar style="light" />
         <SafeAreaView style={{ flex: 1, alignItems: 'center' }}>
           <View style={{ flex: 1, width: '100%', maxWidth: 560, direction: hebrew ? 'rtl' : 'ltr' }} {...(Platform.OS === 'web' ? { dir: hebrew ? 'rtl' : 'ltr' } : null)}>
             {saved ? body(saved) : <Notice icon="alert-circle-outline" title={t.storeError}><Button title={t.retry} onPress={reload} /></Notice>}

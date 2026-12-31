@@ -8,7 +8,16 @@ export type Asset = {
   date: number;
   duration: number;
   path: string;
+  favorite: boolean;
+  modified: number; // Changes when the file is edited, so old analysis is thrown away
 };
+
+/** What the on-device analysis knows about a photo. */
+export type Print = { words: Uint32Array; sharp: number; contrast: number; rgb: [number, number, number] };
+/** Photos that belong together, best first. */
+export type Group = { key: string; kind: 'same' | 'similar'; items: Asset[]; prints: Map<string, Print> };
+/** A group as it stands right now: only live, undecided-about photos, and which of them the app suggests tossing. */
+export type OpenGroup = { key: string; kind: Group['kind']; items: Asset[]; suggest: Asset[] };
 
 export type Scan = { live: Asset[]; trashed: Asset[] };
 
@@ -28,5 +37,5 @@ export type Saved = {
   lastDay: string;
 };
 
-export type PileKind = 'quick' | 'whatsapp' | 'screenshots' | 'videos' | 'month';
+export type PileKind = 'quick' | 'whatsapp' | 'screenshots' | 'videos' | 'month' | 'blurry' | 'today';
 export type Pile = { key: string; kind: PileKind; assets: Asset[]; left: number; bytes: number; date?: number };

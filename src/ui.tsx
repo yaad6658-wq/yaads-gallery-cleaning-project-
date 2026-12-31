@@ -1,31 +1,40 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import type { ComponentProps, ReactNode } from 'react';
+import { LinearGradient } from 'expo-linear-gradient';
+import { createContext, useContext, type ComponentProps, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View, type StyleProp, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 import { hebrew, t as label } from './i18n';
 
+/** Taken from the logo: night blue behind a pink-to-orange flame. */
 export const c = {
-  bg: '#FFF4E4',
-  card: '#FFFFFF',
-  ink: '#23153C',
-  soft: '#66587F',
-  line: '#EBDCC6',
-  yellow: '#FFC83D',
-  coral: '#FF7A6B',
-  green: '#4FD08A',
-  purple: '#B79BFF',
-  sky: '#8AD4FF',
+  bg: '#14102B',
+  card: '#251D47',
+  line: '#43386F', // Tracks, dividers and the edge of dark surfaces
+  text: '#FFFFFF',
+  soft: '#BDB3DA',
+  ink: '#1A0B26', // Text and icons on bright surfaces
+  pink: '#FF4D85',
+  coral: '#FF7259',
+  orange: '#FF9A3D',
+  green: '#3DDC97',
 };
+export const flame = ['#FF4D85', '#FF7259', '#FF9F2E'] as const;
+/** The darker ledge under each surface. */
+const edges: Record<string, string> = { [c.card]: c.line, [c.pink]: '#9C1F50', [c.coral]: '#A23322', [c.orange]: '#A8540F', [c.green]: '#16805A' };
+const FLAME_EDGE = '#A32A3F';
+
+const Foreground = createContext(c.text);
 export const sp = { xs: 4, s: 8, m: 16, l: 24, xl: 32 };
 const fonts = { body: 'Fredoka_400Regular', bold: 'Fredoka_600SemiBold' };
 
 type TxtProps = TextProps & { size?: number; bold?: boolean; color?: string; center?: boolean };
-export function Txt({ size = 16, bold, color = c.ink, center, style, ...rest }: TxtProps) {
+export function Txt({ size = 16, bold, color, center, style, ...rest }: TxtProps) {
+  const inherited = useContext(Foreground);
   return (
     <Text
       maxFontSizeMultiplier={1.35}
       {...rest}
       style={[
-        { fontFamily: bold ? fonts.bold : fonts.body, fontSize: size, lineHeight: Math.round(size * 1.35), color },
+        { fontFamily: bold ? fonts.bold : fonts.body, fontSize: size, lineHeight: Math.round(size * 1.35), color: color ?? inherited },
         { writingDirection: hebrew ? 'rtl' : 'ltr', textAlign: center ? 'center' : 'auto' } as TextStyle,
         style,
       ]}
@@ -34,27 +43,32 @@ export function Txt({ size = 16, bold, color = c.ink, center, style, ...rest }: 
 }
 
 export type IconName = ComponentProps<typeof MaterialCommunityIcons>['name'];
-export const Icon = ({ name, size = 24, color = c.ink }: { name: IconName; size?: number; color?: string }) => (
-  <MaterialCommunityIcons name={name} size={size} color={color} accessibilityElementsHidden importantForAccessibility="no" />
-);
+export function Icon({ name, size = 24, color }: { name: IconName; size?: number; color?: string }) {
+  const inherited = useContext(Foreground);
+  return <MaterialCommunityIcons name={name} size={size} color={color ?? inherited} accessibilityElementsHidden importantForAccessibility="no" />;
+}
 
-/** The house style: thick ink outline on a solid ink ledge. Pressing pushes the face down onto the ledge. */
+/** The house style: a thick outline on a solid ledge. 'flame' is the logo's gradient, kept for the main action. Pressing pushes the face down onto the ledge. */
 export function Chunky({
   children, onPress, color = c.card, label, disabled, radius = 20, style, face, depth = 5,
 }: {
   children: ReactNode; onPress?: () => void; color?: string; label?: string; disabled?: boolean;
   radius?: number; style?: StyleProp<ViewStyle>; face?: StyleProp<ViewStyle>; depth?: number;
 }) {
+  const edge = color === 'flame' ? FLAME_EDGE : edges[color] ?? c.line;
   const body = (pressed: boolean) => (
-    <View style={{ backgroundColor: c.ink, borderRadius: radius, paddingBottom: depth }}>
+    <View style={{ backgroundColor: edge, borderRadius: radius, paddingBottom: depth }}>
       <View
         style={[
-          { backgroundColor: color, borderRadius: radius, borderWidth: 2.5, borderColor: c.ink },
+          { backgroundColor: color === 'flame' ? c.coral : color, borderRadius: radius, borderWidth: 2.5, borderColor: edge },
           face,
           pressed && { transform: [{ translateY: depth - 1 }] },
         ]}
       >
-        {children}
+        {color === 'flame' && (
+          <LinearGradient colors={flame} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[StyleSheet.absoluteFill, { borderRadius: radius - 3 }]} pointerEvents="none" />
+        )}
+        <Foreground.Provider value={color === c.card ? c.text : c.ink}>{children}</Foreground.Provider>
       </View>
     </View>
   );
@@ -73,7 +87,7 @@ export function Chunky({
   );
 }
 
-export function Button({ title, icon, onPress, color = c.yellow, disabled, style }: {
+export function Button({ title, icon, onPress, color = 'flame', disabled, style }: {
   title: string; icon?: IconName; onPress: () => void; color?: string; disabled?: boolean; style?: StyleProp<ViewStyle>;
 }) {
   return (

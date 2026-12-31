@@ -13,21 +13,22 @@ import { c, Icon, Round, Txt } from './ui';
 
 const SPRING = { damping: 18, stiffness: 190, mass: 0.7 };
 
-export function Deck({ round, index, decisions, onDecide }: {
-  round: Asset[]; index: number; decisions: Record<string, Dir | undefined>; onDecide: (id: string, dir: Dir) => void;
+export function Deck({ round, index, decisions, onDecide, onView }: {
+  onView: (asset: Asset) => void; round: Asset[]; index: number; decisions: Record<string, Dir | undefined>; onDecide: (id: string, dir: Dir) => void;
 }) {
   // One card behind stays mounted so it can finish flying out, or spring back on undo.
   const from = Math.max(0, index - 2);
   return (
     <View style={{ flex: 1, direction: 'ltr' }}>
       {round.slice(from, index + 3).map((asset, i) => (
-        <Card key={asset.id} asset={asset} offset={from + i - index} decision={decisions[asset.id]} onDecide={onDecide} />
+        <Card key={asset.id} asset={asset} offset={from + i - index} decision={decisions[asset.id]} onDecide={onDecide} onView={onView} />
       ))}
     </View>
   );
 }
 
-function Card({ asset, offset, decision, onDecide }: {
+function Card({ asset, offset, decision, onDecide, onView }: {
+  onView: (asset: Asset) => void;
   asset: Asset; offset: number; decision?: Dir; onDecide: (id: string, dir: Dir) => void;
 }) {
   const { width } = useWindowDimensions();
@@ -88,6 +89,11 @@ function Card({ asset, offset, decision, onDecide }: {
       }
     });
 
+  // Videos have a play button in the middle instead.
+  const tap = Gesture.Tap().enabled(top && !asset.video).maxDistance(8).onEnd((_e, ok) => {
+    if (ok) scheduleOnRN(onView, asset);
+  });
+
   const place = useAnimatedStyle(() => ({
     transform: [
       { translateX: x.value },
@@ -107,7 +113,7 @@ function Card({ asset, offset, decision, onDecide }: {
 
   const about = `${dateName(asset.date)} · ${size(asset.bytes)}`;
   return (
-    <GestureDetector gesture={pan}>
+    <GestureDetector gesture={Gesture.Race(pan, tap)}>
       <Animated.View
         testID={top ? 'top-card' : undefined}
         pointerEvents={top ? 'auto' : 'none'}
@@ -126,23 +132,24 @@ function Card({ asset, offset, decision, onDecide }: {
             </View>
           ) : (
             <Image source={{ uri: asset.uri }} style={StyleSheet.absoluteFill} contentFit="contain" recyclingKey={asset.id}
-              draggable={false} onError={() => setBroken(true)} accessible accessibilityLabel={`${asset.video ? t.video : t.photo}, ${about}`} />
+              draggable={false} onError={() => setBroken(true)} accessible accessibilityLabel={`${asset.video ? t.video : t.photo}, ${asset.favorite ? `${t.favorite}, ` : ''}${about}`} />
           )}
           {playing && <Player uri={asset.uri} />}
           <View style={s.meta} pointerEvents="none">
             {asset.video && <Icon name="video" size={16} color="#fff" />}
+            {asset.favorite && <Icon name="star" size={16} color={c.orange} />}
             <Txt bold size={14} color="#fff">{asset.video ? `${formatDuration(asset.duration)} · ${about}` : about}</Txt>
           </View>
           {asset.video && top && (
             <View style={playing ? s.stop : s.play} pointerEvents="box-none">
-              <Round icon={playing ? 'pause' : 'play'} label={playing ? t.stop : t.play} size={playing ? 48 : 72} color={c.yellow} onPress={() => setPlaying((p) => !p)} />
+              <Round icon={playing ? 'pause' : 'play'} label={playing ? t.stop : t.play} size={playing ? 48 : 72} color="flame" onPress={() => setPlaying((p) => !p)} />
             </View>
           )}
           <Animated.View style={[s.stamp, { left: 20, backgroundColor: c.green }, keepStamp]} pointerEvents="none">
-            <Icon name="heart" size={26} /><Txt bold size={26}>{t.keep}</Txt>
+            <Icon name="heart" size={26} color={c.ink} /><Txt bold size={26} color={c.ink}>{t.keep}</Txt>
           </Animated.View>
-          <Animated.View style={[s.stamp, { right: 20, backgroundColor: c.coral }, tossStamp]} pointerEvents="none">
-            <Icon name="delete" size={26} /><Txt bold size={26}>{t.toss}</Txt>
+          <Animated.View style={[s.stamp, { right: 20, backgroundColor: c.pink }, tossStamp]} pointerEvents="none">
+            <Icon name="delete" size={26} color={c.ink} /><Txt bold size={26} color={c.ink}>{t.toss}</Txt>
           </Animated.View>
         </View>
       </Animated.View>
@@ -150,7 +157,7 @@ function Card({ asset, offset, decision, onDecide }: {
   );
 }
 
-function Player({ uri }: { uri: string }) {
+export function Player({ uri }: { uri: string }) {
   const player = useVideoPlayer(uri, (p) => {
     p.loop = true;
     p.play();
@@ -159,11 +166,11 @@ function Player({ uri }: { uri: string }) {
 }
 
 const s = StyleSheet.create({
-  card: { ...StyleSheet.absoluteFill, backgroundColor: c.ink, borderRadius: 32, padding: 3, paddingBottom: 8 },
-  clip: { flex: 1, borderRadius: 29, overflow: 'hidden', backgroundColor: c.ink },
-  dim: { backgroundColor: 'rgba(35,21,60,0.35)' },
+  card: { ...StyleSheet.absoluteFill, backgroundColor: c.line, borderRadius: 32, padding: 3, paddingBottom: 8 },
+  clip: { flex: 1, borderRadius: 29, overflow: 'hidden', backgroundColor: c.card },
+  dim: { backgroundColor: 'rgba(20,16,43,0.4)' },
   broken: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', gap: 8 },
-  meta: { position: 'absolute', bottom: 14, left: 14, flexDirection: 'row', gap: 6, alignItems: 'center', backgroundColor: 'rgba(35,21,60,0.82)', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6 },
+  meta: { position: 'absolute', bottom: 14, left: 14, flexDirection: 'row', gap: 6, alignItems: 'center', backgroundColor: 'rgba(20,16,43,0.85)', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6 },
   play: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   stop: { position: 'absolute', right: 14, bottom: 14 },
   stamp: { position: 'absolute', top: 28, flexDirection: 'row', gap: 8, alignItems: 'center', borderWidth: 3, borderColor: c.ink, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 8 },

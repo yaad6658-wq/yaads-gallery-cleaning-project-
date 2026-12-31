@@ -8,15 +8,15 @@ export const emptySave = (): Saved => ({
   kept: [], pending: [], bin: [], reviewed: 0, tossed: 0, bytes: 0, streak: 0, lastDay: '',
 });
 
-type Row = [number, number, string, number, number, number, number, number, string];
+type Row = [number, number, string, number, number, number, number, number, string, number, number];
 export function parseScan(json: string): Scan {
   const { live, trashed } = JSON.parse(json) as { live: Row[]; trashed: Row[] };
   return { live: toAssets(live), trashed: toAssets(trashed) };
 }
 const toAssets = (rows: Row[]): Asset[] =>
   rows
-    .map(([v, id, uri, width, height, bytes, date, duration, path]) => ({
-      id: (v ? 'v' : 'i') + id, uri, video: !!v, width, height, bytes, date, duration, path,
+    .map(([v, id, uri, width, height, bytes, date, duration, path, favorite, modified]) => ({
+      id: (v ? 'v' : 'i') + id, uri, video: !!v, width, height, bytes, date, duration, path, favorite: !!favorite, modified,
     }))
     .sort((a, b) => b.date - a.date);
 
@@ -26,7 +26,7 @@ export const monthKey = (ms: number) => {
 };
 export const dayKey = (ms: number) => `${monthKey(ms)}-${String(new Date(ms).getDate()).padStart(2, '0')}`;
 
-export function buildPiles(assets: Asset[], decided: Set<string>): { special: Pile[]; months: Pile[] } {
+export function buildPiles(assets: Asset[], decided: Set<string>, unclear: Asset[] = [], now = Date.now()): { special: Pile[]; months: Pile[] } {
   const make = (key: string, kind: PileKind, list: Asset[], date?: number): Pile => {
     let left = 0;
     let bytes = 0;
@@ -44,15 +44,27 @@ export function buildPiles(assets: Asset[], decided: Set<string>): { special: Pi
     else months.set(k, [a]);
   }
   const special = [
-    make('quick', 'quick', assets),
+    // Favourites are left out of the piles that suggest what to look at.
+    make('quick', 'quick', assets.filter((a) => !a.favorite)),
     make('videos', 'videos', assets.filter((a) => a.video).sort((a, b) => b.bytes - a.bytes)),
     make('whatsapp', 'whatsapp', assets.filter((a) => /whatsapp/i.test(a.path))),
     make('screenshots', 'screenshots', assets.filter((a) => /screenshot/i.test(a.path))),
+    make('blurry', 'blurry', unclear),
+    make('today', 'today', onThisDay(assets, now)),
   ].filter((p) => p.assets.length > 0);
   return {
     special,
     months: [...months].map(([k, list]) => make(k, 'month', list, list[0].date)),
   };
+}
+
+/** Same day in earlier years. WhatsApp files are skipped because their dates are often when they were saved. */
+export function onThisDay(assets: Asset[], now: number): Asset[] {
+  const d = new Date(now);
+  return assets.filter((a) => {
+    const x = new Date(a.date);
+    return x.getDate() === d.getDate() && x.getMonth() === d.getMonth() && x.getFullYear() < d.getFullYear() && !/whatsapp/i.test(a.path);
+  });
 }
 
 export function nextRound(pile: Pile, decided: Set<string>, random: () => number = Math.random): Asset[] {
@@ -77,6 +89,33 @@ export function decide(s: Saved, id: string, dir: Dir, now: number): Saved {
     reviewed: s.reviewed + 1,
     streak,
     lastDay: today,
+  };
+}
+
+/** One decision about many items at once: a group of similar photos, or a selection in the grid. */
+export function decideMany(s: Saved, keep: string[], toss: string[], now: number): Saved {
+  if (!keep.length && !toss.length) return s;
+  const out = new Set(toss);
+  const stay = new Set(keep.filter((id) => !out.has(id)));
+  const day = decide(s, '', 'keep', now); // Only for the streak
+  return {
+    ...s,
+    kept: [...s.kept.filter((id) => !out.has(id) && !stay.has(id)), ...stay],
+    pending: [...s.pending.filter((id) => !stay.has(id) && !out.has(id)), ...out],
+    reviewed: s.reviewed + stay.size + out.size,
+    streak: day.streak,
+    lastDay: day.lastDay,
+  };
+}
+
+/** Puts back how these items stood before decideMany. */
+export function undoMany(s: Saved, ids: string[], wasKept: string[]): Saved {
+  const back = new Set(ids);
+  return {
+    ...s,
+    kept: [...s.kept.filter((id) => !back.has(id)), ...wasKept],
+    pending: s.pending.filter((id) => !back.has(id)),
+    reviewed: Math.max(0, s.reviewed - back.size),
   };
 }
 
