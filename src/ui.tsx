@@ -46,10 +46,10 @@ export function Chunky({
   radius?: number; style?: StyleProp<ViewStyle>; face?: StyleProp<ViewStyle>; depth?: number;
 }) {
   const body = (pressed: boolean) => (
-    <View style={{ backgroundColor: c.ink, borderRadius: radius, paddingBottom: depth, flexGrow: 1 }}>
+    <View style={{ backgroundColor: c.ink, borderRadius: radius, paddingBottom: depth }}>
       <View
         style={[
-          { backgroundColor: color, borderRadius: radius, borderWidth: 2.5, borderColor: c.ink, flexGrow: 1 },
+          { backgroundColor: color, borderRadius: radius, borderWidth: 2.5, borderColor: c.ink },
           face,
           pressed && { transform: [{ translateY: depth - 1 }] },
         ]}
