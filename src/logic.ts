@@ -1,0 +1,157 @@
+import type { Asset, BinItem, Dir, Pile, PileKind, Saved } from './types.ts';
+
+export const ROUND = 25;
+export const BIN_DAYS = 30;
+const DAY = 86_400_000;
+
+export const emptySave = (): Saved => ({
+  kept: [], pending: [], bin: [], reviewed: 0, tossed: 0, bytes: 0, streak: 0, lastDay: '',
+});
+
+/** Turns the native rows into assets and skips anything malformed. */
+export function parseScan(json: string): Asset[] {
+  return (JSON.parse(json) as [number, number, string, number, number, number, number, number, string][])
+    .map(([v, id, uri, width, height, bytes, date, duration, path]) => ({
+      id: (v ? 'v' : 'i') + id, uri, video: !!v, width, height, bytes, date, duration, path,
+    }))
+    .sort((a, b) => b.date - a.date);
+}
+
+export const monthKey = (ms: number) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+export const dayKey = (ms: number) => `${monthKey(ms)}-${String(new Date(ms).getDate()).padStart(2, '0')}`;
+
+export function buildPiles(assets: Asset[], decided: Set<string>): { special: Pile[]; months: Pile[] } {
+  const make = (key: string, kind: PileKind, list: Asset[], date?: number): Pile => {
+    let left = 0;
+    let bytes = 0;
+    for (const a of list) {
+      bytes += a.bytes;
+      if (!decided.has(a.id)) left++;
+    }
+    return { key, kind, assets: list, left, bytes, date };
+  };
+  const months = new Map<string, Asset[]>();
+  for (const a of assets) {
+    const k = monthKey(a.date);
+    const list = months.get(k);
+    if (list) list.push(a);
+    else months.set(k, [a]);
+  }
+  const special = [
+    make('quick', 'quick', assets),
+    make('videos', 'videos', assets.filter((a) => a.video).sort((a, b) => b.bytes - a.bytes)),
+    make('whatsapp', 'whatsapp', assets.filter((a) => /whatsapp/i.test(a.path))),
+    make('screenshots', 'screenshots', assets.filter((a) => /screenshot/i.test(a.path))),
+  ].filter((p) => p.assets.length > 0);
+  return {
+    special,
+    months: [...months].map(([k, list]) => make(k, 'month', list, list[0].date)),
+  };
+}
+
+export function nextRound(pile: Pile, decided: Set<string>, random: () => number = Math.random): Asset[] {
+  const open = pile.assets.filter((a) => !decided.has(a.id));
+  if (pile.kind === 'quick') {
+    // Partial Fisher-Yates: only shuffle as many as the round needs.
+    for (let i = 0; i < Math.min(ROUND, open.length); i++) {
+      const j = i + Math.floor(random() * (open.length - i));
+      [open[i], open[j]] = [open[j], open[i]];
+    }
+  }
+  return open.slice(0, ROUND);
+}
+
+export function decide(s: Saved, id: string, dir: Dir, now: number): Saved {
+  const today = dayKey(now);
+  const streak = s.lastDay === today ? s.streak : s.lastDay === dayKey(previousDay(now)) ? s.streak + 1 : 1;
+  return {
+    ...s,
+    kept: dir === 'keep' ? [...s.kept, id] : s.kept,
+    pending: dir === 'toss' ? [...s.pending, id] : s.pending,
+    reviewed: s.reviewed + 1,
+    streak,
+    lastDay: today,
+  };
+}
+
+// Calendar arithmetic, not minus 24h, so daylight-saving changes don't break a streak.
+function previousDay(ms: number) {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1, 12).getTime();
+}
+
+export const liveStreak = (s: Saved, now: number) =>
+  s.lastDay === dayKey(now) || s.lastDay === dayKey(previousDay(now)) ? s.streak : 0;
+
+export const undecide = (s: Saved, id: string): Saved => ({
+  ...s,
+  kept: s.kept.filter((x) => x !== id),
+  pending: s.pending.filter((x) => x !== id),
+  reviewed: Math.max(0, s.reviewed - 1),
+});
+
+/** The person changed their mind on the review screen. */
+export const rescue = (s: Saved, id: string): Saved => ({
+  ...s,
+  pending: s.pending.filter((x) => x !== id),
+  kept: s.kept.includes(id) ? s.kept : [...s.kept, id],
+});
+
+export const sumBytes = (list: Asset[]) => list.reduce((n, a) => n + a.bytes, 0);
+
+export function moveToBin(s: Saved, items: Asset[], now: number): Saved {
+  const ids = new Set(items.map((a) => a.id));
+  return {
+    ...s,
+    pending: s.pending.filter((x) => !ids.has(x)),
+    bin: [...items.map((a) => ({ ...a, tossedAt: now })), ...s.bin.filter((b) => !ids.has(b.id))],
+    tossed: s.tossed + items.length,
+    bytes: s.bytes + sumBytes(items),
+  };
+}
+
+export function leaveBin(s: Saved, items: BinItem[], restored: boolean): Saved {
+  const ids = new Set(items.map((a) => a.id));
+  const next = { ...s, bin: s.bin.filter((b) => !ids.has(b.id)) };
+  if (!restored) return next;
+  return {
+    ...next,
+    kept: [...new Set([...s.kept, ...ids])],
+    tossed: Math.max(0, s.tossed - items.length),
+    bytes: Math.max(0, s.bytes - sumBytes(items)),
+  };
+}
+
+/** Drops things that no longer exist, so counts never point at missing photos. */
+export function reconcile(s: Saved, assets: Asset[], fullAccess: boolean, now: number): Saved {
+  const live = new Set(assets.map((a) => a.id));
+  // Something visible in the library again was restored from another app.
+  const bin = s.bin.filter((b) => !live.has(b.id) && daysLeft(b, now) > 0);
+  // With partial access a missing photo may just be hidden from us, so keep its decision.
+  if (!fullAccess) return { ...s, bin };
+  return { ...s, bin, kept: s.kept.filter((x) => live.has(x)), pending: s.pending.filter((x) => live.has(x)) };
+}
+
+export const daysLeft = (b: BinItem, now: number) => Math.max(0, Math.ceil((b.tossedAt + BIN_DAYS * DAY - now) / DAY));
+
+export function formatBytes(n: number): string {
+  if (n < 1e6) return `${n > 0 ? Math.max(1, Math.round(n / 1e3)) : 0} KB`;
+  if (n < 1e9) return `${n < 1e7 ? (n / 1e6).toFixed(1) : Math.round(n / 1e6)} MB`;
+  return `${(n / 1e9).toFixed(1)} GB`;
+}
+
+export function formatDuration(ms: number): string {
+  const s = Math.round(ms / 1000);
+  const pad = (x: number) => String(x).padStart(2, '0');
+  const h = Math.floor(s / 3600);
+  return h ? `${h}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}` : `${Math.floor(s / 60)}:${pad(s % 60)}`;
+}
+
+export function chunk<T>(list: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
